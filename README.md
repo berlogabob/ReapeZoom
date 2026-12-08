@@ -17,17 +17,18 @@ ReaPack → **Import repositories** →
 https://github.com/berlogabob/ReapeZoom/raw/main/index.xml
 ```
 
-Then Browse packages → install **ReapeZoom**. It registers five actions.
+Then Browse packages → install **ReapeZoom**. It registers eight actions.
 
 ## What's in here
 
-Five actions over five shared libraries. Everything else is a native REAPER feature that just
+Eight actions over ten shared libraries. Everything else is a native REAPER feature that just
 needs the right settings — the scripts apply them for you.
 
 | Job | How |
 |---|---|
 | Find the songs in a 90-minute rehearsal | `Split rehearsal recording into song regions` |
 | Warp a song onto a steady grid at its own tempo | same action, `Tempo-align songs` on |
+| Find the parts of a song — verse, chorus, bridge | `Split song into section regions` |
 | Even out level *inside* a song | `Ride levels into automation items` |
 | Polarity, balance, DC, mono compatibility | `Check stereo and phase` |
 | Split a sampling session into individual hits | `Split percussion recording into hits` |
@@ -456,6 +457,8 @@ Honest state of testing, because "it's on GitHub and CI is green" is not the sam
 | Whether either library *sounds* right | **not verified.** Nothing here has been listened to. The structural checks cannot hear a hit filed under the wrong articulation — and 21 cajon hits and 14 boxstomp hits sat far enough from every centroid to be parked for review, which is exactly the material worth hearing |
 | Input validation in every action | **verified by execution** against a REAPER stub: a negative duration or amount is refused before any undo block opens |
 | Library-load failure handling | **verified by execution** — a library that returns a non-table, or fails to parse, is reported instead of crashing mid-edit |
+| Section detection (`lib/sections.lua`) | **verified outside REAPER** — a port of FlowGroove's `sectionCuts` (texture-only output identical to the port over 100 random cases) plus chord profile, onset snap and repeat labels. Self-checks for every new piece, each mutation-tested; two mutants survive and are known: the Int16 scaling (no fixture depends on absolute level) and a one-unit shift of the chord window (changes nothing on its fixture). Run offline over three real songs (2:52, 3:58, 6:28): 7, 9 and 9 parts. **Cut positions not yet checked by ear** |
+| `Split song into section regions` in REAPER | **run headless in REAPER 7.86** — an item at 7 s gives the same boundaries as the offline run to 0.1 s; blank, list and `A=Verse` maps; a re-run replaces only its own regions and leaves the song region alone; on a 29-minute rehearsal at 5:00, split + sections took 13 s and the render wrote the 4 song files and none of the 60 section regions. The progress window and the prompt are interactive and **have not been clicked through** |
 | Everything else that calls `reaper.*` | **not yet run in REAPER.** Control flow is exercised against a stub; REAPER's own behaviour is not |
 
 The stub proves the scripts take the right path and clean up after themselves. It does **not**
@@ -592,7 +595,7 @@ To test edits without a version bump and reinstall, symlink the whole `Scripts` 
 ln -s "$PWD/Scripts" ~/Library/Application\ Support/REAPER/Scripts/ReapeZoom-dev
 ```
 
-Then Actions → Show action list → New action → Load ReaScript, and pick the five
+Then Actions → Show action list → New action → Load ReaScript, and pick the eight
 `berloga_*.lua`. Nothing in `lib/` is an action — don't load those.
 
 It must be a **directory** symlink, not one per file: the scripts locate `lib/` relative to
@@ -647,6 +650,42 @@ the check holds files to -1.0 dBTP. On the reference take this took true peak fr
 -1.6…-1.8 dBTP. No EQ stage: ReaEQ exposes no band-enable parameter to a script. Measurements use
 `CalculateNormalization` and agree with ffmpeg `ebur128` to 0.1.
 
+## Song sections: `Split song into section regions`
+
+Select the song item, or a rehearsal item already split into song regions — each song is done
+on its own. Without grid mode it reads the audio in 2 s units: loudness, low/mid/high energy, brightness, hit
+density, and a chord profile (chroma). A part starts where the window before and after differ
+most; each cut is moved to the strongest hit within 1 s.
+
+The song map prompt takes:
+
+- **Blank** — find the parts and label repeats A B A B C.
+- **`A=Verse, B=Chorus`** — name the detected letters; unmapped letters keep their letter.
+- **`Intro, Verse, Chorus, ...`** — name the parts in order. A typed list fixes the count:
+  n names → the n−1 strongest cuts.
+
+The last answer per song is remembered. Parts are compared by average texture and chords;
+cuts between parts that sound alike are dropped weakest first, retaining at least one part per
+40 s on this path, when enough candidate peaks exist. A typed list bypasses this
+minimum and merging. Same letter = same colour.
+
+With a project tempo grid and `ReapeZoom/secGrid = y` in ProjExtState or ExtState,
+blank and rename maps use bars to detect structure. The bars before the drums come in become their own section, and phrases count from the first kick.
+Two ruler lanes are created or reused:
+**Sections** (for example `Chorus 1`) and **Parts** (`Chorus 1 a`). Names such as Intro,
+Verse and Chorus are guesses. The prompt shows the section letters and their guesses;
+`B=Riff, C=Chorus` overrides those letters in both lanes, numbered per occurrence.
+A list map keeps the segmentation described above, including on a tempo grid.
+The Sections and Parts lanes go to the top of the ruler; other lanes (including your own markers) move below them, so make the ruler taller to see those.
+
+Re-running replaces owned regions inside the song, using GUIDs so renumbering is safe.
+Legacy numeric ownership only replaces regions still named like `A1` or `B2`. Song regions
+are untouched. Split rehearsal renders through the song region render matrix.
+
+Limits: similar texture and chords can hide changes or confuse repeated sections. Guessed
+section names need a musician's review. In no-grid mode the snap can land on a loud fill
+just before the downbeat.
+
 ## Unattended run
 
 `Tools/headless_run.lua` runs the split action with no dialogs (batch mode: ExtState
@@ -657,5 +696,7 @@ reaper -nosplash Project.RPP Tools/headless_run.lua
 reaper -nosplash -renderproject Project.RPP
 ```
 
-Steps run in order (`REAPEZOOM_STEPS=split,master` by default; `check` measures the render).
-Messages go to `reapezoom-batch.log` beside the project. Settings are at the top of the runner.
+Available steps are `split`, `master`, `check` and `sections`, run in the order you give
+(`REAPEZOOM_STEPS=split,master` by default; `check` measures the render).
+Messages go to `reapezoom-batch.log` beside the project. Settings, including `secMap` for the
+song map, are at the top of the runner.

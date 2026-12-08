@@ -3,14 +3,15 @@
 -- settings, wait for peaks, run the action, save the project, quit REAPER.
 --   reaper -nosplash <project>.RPP Tools/headless_run.lua
 -- The recording item must be selected in the project. Edit SETTINGS per take.
--- REAPEZOOM_STEPS picks the actions, in order: split, master, check
+-- REAPEZOOM_STEPS picks the actions, in order: split, master, check, sections
 -- (default "split,master"; "check" measures the rendered files afterwards).
 local SETTINGS = { thresh = "auto", minGap = "8", minSong = "90", pad = "1.0", render = "y", align = "n",
-                   mPreset = "mp3", mChain = "y", mTrim = "y" }
+                   mPreset = "mp3", mChain = "y", mTrim = "y", secMap = "" }
 local STEPS = {
   split = "berloga_Split rehearsal recording into song regions.lua",
   master = "berloga_Master songs.lua",
   check = "berloga_Master songs.lua",
+  sections = "berloga_Split song into section regions.lua",
 }
 local EXT = "ReapeZoom"
 local here = ({ reaper.get_action_context() })[2]:match("^(.*)[/\\]")

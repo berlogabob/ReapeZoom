@@ -80,6 +80,35 @@ function M.tempo(strength, rate, opts)
   }
 end
 
+-- Compare the detected pulse with a 3/4 reading using beat and bar repetition.
+function M.meter(strength, rate, bpm)
+  local n = #strength
+  if rate <= 0 or bpm <= 0 or n <= math.ceil(4 * rate * 60 / (bpm * 3 / 4)) then
+    return bpm
+  end
+  local mean = 0
+  for i = 1, n do mean = mean + strength[i] end
+  mean = mean / n
+  local function ac(lag)
+    local function at(k)
+      local sum = 0
+      for i = 1, n - k do
+        sum = sum + (strength[i] - mean) * (strength[i + k] - mean)
+      end
+      return sum / (n - k)
+    end
+    local k = math.floor(lag)
+    local fraction = lag - k
+    return at(k) * (1 - fraction) + at(k + 1) * fraction
+  end
+  local function score(candidate)
+    local beat = rate * 60 / candidate
+    return ac(beat) + ac(4 * beat)
+  end
+  if score(bpm * 3 / 4) > score(bpm) then return bpm * 3 / 4 end
+  return bpm
+end
+
 -- Walks the beat from `start`, each step landing one lag past the PREVIOUS
 -- SNAPPED beat rather than one lag along a rigid grid laid down at the top of
 -- the song. That is the whole point: a band that drifts 1% is 2.4 s adrift by
@@ -184,6 +213,42 @@ function M.selftest()
     ("120 BPM train recovered %.3f BPM"):format(estimate.bpm))
   assert(estimate.clarity > 10,
     ("120 BPM train clarity was %.2f, expected well above 10"):format(estimate.clarity))
+
+  assert(M.meter(steady, rate, 120) == 120, "plain 4/4 must keep 120 BPM")
+  local dotted = {}
+  for i = 1, 4800 do dotted[i] = 0 end
+  -- At 80 BPM the eighth notes are 0.375 s: pulses repeat every 3+3+2.
+  for bar = 0, 15 do
+    for _, eighth in ipairs({0, 3, 6}) do
+      local i = math.floor((LEAD + bar * 3 + eighth * 0.375) * rate + 0.5) + 1
+      dotted[i] = eighth == 0 and 2 or 1
+    end
+  end
+  assert(math.abs(M.meter(dotted, rate, 80 * 4 / 3) - 80) < 0.01,
+    "3+3+2 with bar accents must recover 80 BPM")
+  -- A competing dotted-eighth train exercises fractional lags and bar evidence.
+  local function competing(accent, pulse)
+    local strength = {}
+    for i, value in ipairs(dotted) do strength[i] = value end
+    for bar = 0, 15 do
+      local i = math.floor((LEAD + bar * 3) * rate + 0.5) + 1
+      strength[i] = strength[i] + accent - 2
+    end
+    for k = 0, 84 do
+      local i = math.floor((LEAD + k * 0.5625) * rate + 0.5) + 1
+      strength[i] = strength[i] + pulse
+    end
+    return strength
+  end
+  assert(M.meter(competing(2, 0.8), rate, 80 * 4 / 3) == 80,
+    "fractional beat lag must interpolate autocorrelation")
+  assert(M.meter(competing(5, 1.5), rate, 80 * 4 / 3) == 80,
+    "bar repetition must outweigh the competing beat pulse")
+  local silent = {}
+  for i = 1, 1000 do silent[i] = 0 end
+  assert(M.meter(silent, rate, 120) == 120, "tied scores must keep tempo")
+  assert(M.meter({}, rate, 120) == 120, "short input must keep tempo")
+  assert(M.meter({0, 0}, 0, 120) == 120, "invalid rate must keep tempo")
 
   local drifted, truth = impulse_train(120, 0.02)
   local drift_estimate = M.tempo(drifted, rate)

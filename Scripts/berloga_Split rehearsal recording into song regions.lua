@@ -1,6 +1,6 @@
 -- @description ReapeZoom
 -- @author berlogabob
--- @version 2.9
+-- @version 2.10
 -- @link https://github.com/berlogabob/ReapeZoom
 -- @provides
 --   [main] .
@@ -10,10 +10,13 @@
 --   [main] berloga_Build sampler preset from tracks.lua
 --   [main] berloga_Master songs.lua
 --   [main] berloga_Rehearsal to masters.lua
+--   [main] berloga_Split song into section regions.lua
 --   [nomain] lib/envelope.lua
 --   [nomain] lib/level.lua
 --   [nomain] lib/master.lua
 --   [nomain] lib/preset.lua
+--   [nomain] lib/sections.lua
+--   [nomain] lib/structure.lua
 --   [nomain] lib/stereo.lua
 --   [nomain] lib/tempo.lua
 -- @about
@@ -27,6 +30,10 @@
 --   and noodling. It finds quiet gaps of a minimum length, then discards spans
 --   too short to be a song. Optionally, each song also gets a second take warped
 --   onto a constant tempo grid.
+--
+--   **Split song into section regions** — finds where a song changes (texture and harmony),
+--   makes a region per part and labels parts that sound alike (A B A B C), or names them from a
+--   song map you type.
 --
 --   **Ride levels into automation items** — evens out level variation *inside*
 --   each song with a slow, visible, editable gain curve. Not the same as
@@ -48,6 +55,15 @@
 --   Thresholds are relative to the material's own peak, so they work on quiet
 --   32-bit-float captures without recalibration.
 -- @changelog
+--   Unreleased: grid-mode song structure uses Sections and Parts ruler lanes with guessed names,
+--   letter renames, and GUID ownership that survives region renumbering.
+--   New action Split song into section regions: finds a song's parts from the audio (loudness,
+--   band energy, brightness, hit density and chords), snaps each cut to the nearest strong hit,
+--   labels repeats A B A B C, and takes an optional song map (a list of names, or A=Verse,B=Chorus).
+--   Runs in the background with a progress window; Esc cancels.
+--   Split rehearsal: renders through the region render matrix, so only its song regions become
+--   files and section regions never do. Regions you add by hand render only if ticked in the
+--   matrix (View > Region render matrix).
 --   Split rehearsal: preview lists every song with start, end and length; a format field
 --   (mp3/wav) in the dialog; a "name the songs" step so files get real titles; waits for
 --   peaks instead of asking you to retry; runs over every selected item.
@@ -190,7 +206,7 @@ local function apply_render_settings()
     { "PROJECT_SRATE", 48000 },
     { "PROJECT_SRATE_USE", 1 },
     { "RENDER_BOUNDSFLAG", 3 },                     -- all project regions
-    { "RENDER_SETTINGS", 512 },                     -- master mix + embed metadata
+    { "RENDER_SETTINGS", 512 | 8 },                 -- master mix + embed metadata, &8 = region render matrix: only song regions render
     -- 1=enable, &14==0 selects LUFS-I, 64=brickwall, 128=true peak, 512/1024=fades
     { "RENDER_NORMALIZE", 1 | 64 | 128 | 512 | 1024 },
     { "RENDER_NORMALIZE_TARGET", 10 ^ (-14 / 20) }, -- -14 LUFS-I
@@ -680,6 +696,9 @@ local function run(item)
       (titles[i] and titles[i] ~= "") and ("%02d %s"):format(i, titles[i]) or ("%s %02d"):format(prefix, i), -1, 0)
   end
   reaper.SetProjExtState(0, EXT, "regions", table.concat(ids, ","))
+  -- SetRegionRenderMatrix takes the displayed region number (measured in REAPER); section regions get no entry, so never render.
+  local master = reaper.GetMasterTrack(0)
+  for _, id in ipairs(ids) do reaper.SetRegionRenderMatrix(0, id, master, 1) end
 
   local alignment = do_align and align_songs(item, songs, tempos) or {}
 
